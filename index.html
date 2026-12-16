@@ -1458,13 +1458,17 @@ FW.libFromDrive = function (root, subs, norm) {
   const lib = {}, names = {};
   const cho = (f) => !isDir(f) && /\.cho$/i.test(f.name);
   const clean = (s) => s.normalize("NFC").replace(/[^\p{L}\p{N}_\s(),.'’!?«»+-]+/gu, " ").replace(/\s+/g, " ").trim();
-  const add = (f, folder) => {
-    const stem = f.name.normalize("NFC").replace(/\.cho$/i, ""), fk = norm(folder);
-    for (const k of [norm(stem), fk]) if (k && !(k in lib)) lib[k] = tid(f);
-    if (fk && /\p{L}/u.test(folder) && !(fk in names)) names[fk] = folder;
-  };
   const mods = {};
-  const addAll = (fs, folder) => fs.filter(cho).forEach((f) => { add(f, folder); if (f.modifiedTime) mods[tid(f)] = f.modifiedTime; });
+  const addAll = (fs, folder) => {
+    const files = fs.filter(cho);
+    for (const f of files) {
+      const stem = f.name.normalize("NFC").replace(/\.cho$/i, "").trim();
+      const name = folder && files.length > 1 ? stem : folder;
+      for (const k of [norm(stem), norm(name)]) if (k && !(k in lib)) lib[k] = tid(f);
+      if (/\p{L}/u.test(name)) names[norm(name)] ||= name;
+      if (f.modifiedTime) mods[tid(f)] = f.modifiedTime;
+    }
+  };
   addAll(root, "");
   root.filter(isDir).forEach((d) => addAll(subs[tid(d)] || [], clean(d.name)));
   return { lib, names, mods };
@@ -1515,7 +1519,7 @@ const DEF_CFG = {
 let CFG = store.get("cfg", null) || JSON.parse(JSON.stringify(DEF_CFG));
 const saveCfg = () => store.set("cfg", CFG);
 
-const VERSION = "0.17.0";
+const VERSION = "0.17.1";
 const FINE = matchMedia("(pointer: fine)").matches;
 const Q = new URLSearchParams(location.search);
 const S = { live: false, view: Q.get("view") || store.get("view", "grid"), rf: "all", rq: "", showOff: false, me: Q.get("me") ?? store.get("me", ""), admin: Q.get("admin") === "1", month: Q.get("m") || "", hidePast: false, open: new Set(), allOpen: Q.get("open") === "all", changes: [], noteOpen: {} };
@@ -2588,7 +2592,8 @@ let CH = store.get("libh", {});
 const chartHead = (k) => { const id = LIB[k]; return (id && CH[id]) || {}; };
 let LIB_SRC = SNAP && SNAP.library ? "снимка" : "";
 const libOn = () => !!LIB_SRC;
-{ const c = LIB_ID && store.get("libc", null); if (c && c.id === LIB_ID && c.lib) { libSet(c); LIB_SRC = "копии на устройстве"; } }
+const LIB_SCHEMA = 2;
+{ const c = LIB_ID && store.get("libc", null); if (c && c.schema === LIB_SCHEMA && c.id === LIB_ID && c.lib) { libSet(c); LIB_SRC = "копии на устройстве"; } }
 history();
 const okKey = (k) => (KEY_RE.test(kn(k)) ? kn(k) : ""), okBpm = (v) => (/^\d{2,3}$/.test(String(v || "").trim()) ? String(v).trim() : "");
 function songInfo(name, sing, before = "9999") {
@@ -3380,7 +3385,7 @@ async function libLoad() {
       part.forEach((id, k) => { if (!res[k] || res[k].status !== 200) throw new Error(`папка ${id}: ${res[k] ? res[k].status : "нет ответа"}`); subs[id] = res[k].data.files || []; });
     }
     const x = FW.libFromDrive(root, subs, norm);
-    libSet(x); store.set("libc", { id: LIB_ID, ...x }); libAt = Date.now(); LIB_SRC = "Диска";
+    libSet(x); store.set("libc", { schema: LIB_SCHEMA, id: LIB_ID, ...x }); libAt = Date.now(); LIB_SRC = "Диска";
     history();
     if (!$("#layer").innerHTML && !typing(document.activeElement)) render();
   } catch (e) { console.warn("Чарты с Диска не загрузились:", e); }
