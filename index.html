@@ -853,7 +853,16 @@ const BPM = /^(\d{2,3})\s*(\?)?\s*(?:\(([^)]*)\))?\s*(\?)?$/;
 const START = /^(?:AG|EG|Keys|Drums?|All|Bass|Piano)(?:\s*[>+]\s*(?:AG|EG|Keys|Drums?|All|Bass|Piano))*$/i;
 const PROPER = ["Пасха", "Рождество", "Руднева", "Продольная", "Аллилуин"];
 FW.MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const TAB_RE = /^([A-Z][a-z]+) (\d{2})$/;
+const monthNumbers = new Map([["sept", 9]]);
+FW.MONTHS_EN.forEach((name, i) => {
+  monthNumbers.set(name.toLowerCase(), i + 1);
+  monthNumbers.set(name.slice(0, 3).toLowerCase(), i + 1);
+});
+function tabMonth(name) {
+  const match = /^([a-z]+)\.?\s+(\d{2})$/i.exec(name.trim());
+  const month = match && monthNumbers.get(match[1].toLowerCase());
+  return month ? `20${match[2]}-${String(month).padStart(2, "0")}` : "";
+}
 const cp = (s) => Array.from(s);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : s);
 const repAll = (s, a, b) => s.split(a).join(b);
@@ -866,8 +875,8 @@ function parseHead(h, sheetName) {
   if (!m) return null;
   const [, d, mo, y] = m, rest = h.slice(m[0].length).replace(/\n/g, " ");
   const ev = { date: `${y}-${mo}-${d}`, raw: h.replace(/\s+/g, " ").trim(), title: "", meet: "", time: "", place: "", session: null, unsure: false };
-  const sm = TAB_RE.exec(sheetName);
-  if (sm && (FW.MONTHS_EN.indexOf(sm[1]) + 1 !== +mo || +sm[2] !== +y % 100)) ev.dateWarn = `дата ${d}.${mo}.${y} на листе «${sheetName}»`;
+  const sm = tabMonth(sheetName);
+  if (sm && sm !== ev.date.slice(0, 7)) ev.dateWarn = `дата ${d}.${mo}.${y} на листе «${sheetName}»`;
   let words = rest.replace(/[()]/g, " ").split(/\s+/).filter(Boolean);
   if (words.length && WEEKDAYS.includes(words[0].toUpperCase())) words = words.slice(1);
   let text = words.join(" ");
@@ -1069,9 +1078,9 @@ function fixDates(events) {
     if (!e.dateWarn) { out.push(e); continue; }
     const twin = events.filter((x) => x !== e && x.date === e.date && x.session === e.session && !x.dateWarn);
     if (twin.length) { twin[0].dupOn = e.tab; continue; }
-    const [y, , d] = e.date.split("-"), sm = TAB_RE.exec(e.tab), wd = /\((ПН|ВТ|СР|ЧТ|ПТ|СБ|ВС)/.exec(e.raw);
+    const [y, , d] = e.date.split("-"), sm = tabMonth(e.tab), wd = /\((ПН|ВТ|СР|ЧТ|ПТ|СБ|ВС)/.exec(e.raw);
     if (sm && wd) {
-      const mo = FW.MONTHS_EN.indexOf(sm[1]) + 1, dt = new Date(Date.UTC(+y, mo - 1, +d));
+      const mo = +sm.slice(5), dt = new Date(Date.UTC(+y, mo - 1, +d));
       if (dt.getUTCDate() === +d && WD_BY_JS[dt.getUTCDay()] === wd[1]) { e.dateFixed = e.date; e.date = dt.toISOString().slice(0, 10); }
     }
     out.push(e);
@@ -1203,8 +1212,11 @@ function cellsFor(ev, L, only, was) {
   return out;
 }
 
-const tabMonth = (name) => { const m = TAB_RE.exec(name); return m ? `20${m[2]}-${String(FW.MONTHS_EN.indexOf(m[1]) + 1).padStart(2, "0")}` : ""; };
-FW.tabName = (ym) => `${FW.MONTHS_EN[+ym.slice(5) - 1]} ${ym.slice(2, 4)}`;
+FW.tabName = (ym, sheets = []) => {
+  const full = `${FW.MONTHS_EN[+ym.slice(5) - 1]} ${ym.slice(2, 4)}`;
+  if (sheets.some(s => s.name === full)) return full;
+  return sheets.find(s => tabMonth(s.name) === ym)?.name || full;
+};
 const ekey = (date, session) => date + "|" + String(session || 0);
 const cellReq = (sheetId, r, c, v) => ({ updateCells: { range: { sheetId, startRowIndex: r, endRowIndex: r + 1, startColumnIndex: c, endColumnIndex: c + 1 },
   rows: [{ values: [v.text ? { userEnteredValue: { stringValue: v.text }, textFormatRuns: v.runs } : {}] }], fields: "userEnteredValue,textFormatRuns" } });
@@ -1306,7 +1318,7 @@ FW.plan = function (events, book, o = {}) {
     if (!creates.includes(e)) summary.push({ ev: e, what: "удалено" });
   });
   creates.sort((a, b) => (ekey(a.date, a.session) < ekey(b.date, b.session) ? -1 : 1)).forEach((e) => {
-    const ym = e.date.slice(0, 7), tab = FW.tabName(ym);
+    const ym = e.date.slice(0, 7), tab = FW.tabName(ym, book.sheets);
     if (!sh[tab]) newTab(tab, ym);
     else if (!cols[tab]) (sh[tab].rows[0] || []).forEach((h, c) => { if (c) exp(tab, 0, c); });
     const cs = colsOf(tab), k = ekey(e.date, e.session);
@@ -1519,7 +1531,7 @@ const DEF_CFG = {
 let CFG = store.get("cfg", null) || JSON.parse(JSON.stringify(DEF_CFG));
 const saveCfg = () => store.set("cfg", CFG);
 
-const VERSION = "0.17.1";
+const VERSION = "0.17.2";
 const FINE = matchMedia("(pointer: fine)").matches;
 const Q = new URLSearchParams(location.search);
 const S = { live: false, view: Q.get("view") || store.get("view", "grid"), rf: "all", rq: "", showOff: false, me: Q.get("me") ?? store.get("me", ""), admin: Q.get("admin") === "1", month: Q.get("m") || "", hidePast: false, open: new Set(), allOpen: Q.get("open") === "all", changes: [], noteOpen: {} };
@@ -2702,7 +2714,7 @@ function songLine(s, n) {
 }
 function monthLay(m) {
   if (!BOOK || !S.live) return null;
-  const tab = FW.tabName(m), own = BOOK.sheets.find((s) => s.name === tab), ops = D.rowOps || {};
+  const tab = FW.tabName(m, BOOK.sheets), own = BOOK.sheets.find((s) => s.name === tab), ops = D.rowOps || {};
   let sh = own;
   if (!sh) { const src = FW.srcTab(BOOK.sheets, m); if (!src) return null; sh = FW.rowOps(src, ops[src.name]).sheet; }
   const key = tab + "|" + JSON.stringify(ops[tab] || []) + "|" + (own ? "" : JSON.stringify(ops[sh.name] || []));
@@ -3462,7 +3474,7 @@ function pending() {
     if (e.deleted) { n++; return; }
     if (FW.diff(FW.groups(e), e.orig).length) n++;
   });
-  const tabLive = (tab) => (BOOK && BOOK.sheets.some((s) => s.name === tab)) || D.events.some((e) => !e.deleted && FW.tabName(e.date.slice(0, 7)) === tab);
+  const tabLive = (tab) => (BOOK && BOOK.sheets.some((s) => s.name === tab)) || D.events.some((e) => !e.deleted && FW.tabName(e.date.slice(0, 7), BOOK?.sheets) === tab);
   const roster = roSig() !== RO0 || !!S.roMig, rows = Object.entries(D.rowOps || {}).filter(([tab, a]) => a.length && tabLive(tab)).length;
   return { n: n + rows + (roster ? 1 : 0), events: n, rows, roster };
 }
